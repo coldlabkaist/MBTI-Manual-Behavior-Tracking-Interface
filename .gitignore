@@ -1,0 +1,23 @@
+# Local environments and generated files
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
+/build/
+/dist/
+/배포/
+/lagacy/
+*.exe
+*.zip
+
+# Local recordings, annotation exports and recovery copies
+*.csv
+*.mbti
+*.mbti.lock
+*.avi
+*.mp4
+*.mkv
+*.mov
+*.wmv
+*.m4v
+*.webm
