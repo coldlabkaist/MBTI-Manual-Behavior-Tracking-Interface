@@ -142,22 +142,11 @@ python MBTI.py
 
 ### Option B — Run the prebuilt app (Windows, Easy Installation)
 
-1. For the three-tab interface, obtain `MBTI_window_executable_2.1.0_tabs.zip` from the distributor. The [previous Windows download](https://drive.google.com/file/d/1GYmbJBYuUgZxJvPzaPTN7LokJ2U0z5VZ/view?usp=sharing) may contain an earlier version.
+1. Download `MBTI_window_executable_2.1.0.zip` from the [link](https://drive.google.com/file/d/1q5emWySqeiAlaxgfjA23pXTWdWquhnBZ/view?usp=sharing). The [previous Windows download](https://drive.google.com/file/d/1GYmbJBYuUgZxJvPzaPTN7LokJ2U0z5VZ/view?usp=sharing) may contain an earlier version.
 
 2. Extract the entire ZIP. Keep the `_internal` folder beside the executable.
 
 3. Open `MBTI-2.1.0.exe`.
-
-### Build the Windows package
-
-To build the executable yourself, keep [`MBTI.spec`](MBTI.spec) with the four Python files and run these commands in the activated environment.
-
-```bash
-python -m pip install pyinstaller==6.15.0
-python -m PyInstaller MBTI.spec
-```
-
-The output folder is `dist/MBTI-2.1.0`.
 
 ---
 
