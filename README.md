@@ -142,7 +142,7 @@ python MBTI.py
 
 ### Option B — Run the prebuilt app (Windows, Easy Installation)
 
-1. Download `MBTI_window_executable_2.1.0.zip` from the [link](https://drive.google.com/file/d/1q5emWySqeiAlaxgfjA23pXTWdWquhnBZ/view?usp=sharing). The [previous Windows download](https://drive.google.com/file/d/1GYmbJBYuUgZxJvPzaPTN7LokJ2U0z5VZ/view?usp=sharing) may contain an earlier version.
+1. Download `MBTI_window_executable_2.1.0.zip` from the [link](https://drive.google.com/file/d/1GNNJKKrnsJvFhGGWt4Sop_7HYjc-LX9n/view?usp=sharing). The [previous Windows download](https://drive.google.com/file/d/1GYmbJBYuUgZxJvPzaPTN7LokJ2U0z5VZ/view?usp=sharing) may contain an earlier version.
 
 2. Extract the entire ZIP. Keep the `_internal` folder beside the executable.
 
