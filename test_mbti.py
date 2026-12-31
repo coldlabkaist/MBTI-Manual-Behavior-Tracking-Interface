@@ -133,7 +133,9 @@ class LabelTests(unittest.TestCase):
         w._reset_slots()
         self.assertEqual(w.slot_ui[0]["title"].text(), "00:01.100")
         w._import_csv(str(self.path))
-        self.assertEqual(w.slot_ui[0]["title"].text(), "00:01.100")
+        # Reimport uses the last applied setup, including the swapped slots.
+        self.assertEqual(w.slot_ui[1]["name"].text(), "A")
+        self.assertEqual(w.slot_ui[1]["title"].text(), "00:01.100")
 
     def test_seek_and_wrap_do_not_fill_intervening_frames(self):
         w = self.w
@@ -1278,6 +1280,53 @@ class LabelTests(unittest.TestCase):
         self.assertEqual(w.video_count.text(), "120 files")
         w.hide()
 
+    def test_loaded_video_highlight_is_independent_of_selection(self):
+        w = self.w
+        folder = self.path.parent
+        other = folder / "other"
+        other.mkdir()
+        for filename in ("A.mp4", "B.mp4"):
+            (folder / filename).touch()
+        (other / "B.mp4").touch()
+        w.show()
+        self.addCleanup(w.hide)
+        w._show_folder(str(folder))
+        videos = w.list_videos
+
+        def highlighted():
+            return [videos.item(i).text() for i in range(videos.count())
+                    if videos.item(i).data(m.Qt.UserRole)]
+
+        self.assertEqual(highlighted(), [])
+        with patch.object(m, "VideoThread"), patch.object(m, "video_info", return_value=(30, 10, None)):
+            videos.setCurrentRow(1)
+            w.btn_load_video.click()
+            w.navigation.setCurrentWidget(w.g_file)
+            self.app.processEvents()
+            QTest.mouseClick(videos.viewport(), m.Qt.LeftButton,
+                             pos=videos.visualItemRect(videos.item(0)).center())
+            w.video_search.setFocus()
+            self.assertEqual(videos.currentItem().text(), "A.mp4")
+            self.assertEqual(highlighted(), ["B.mp4"])
+            with patch.object(w, "_guard_unsaved", return_value=False):
+                w.btn_load_video.click()
+            self.assertEqual(highlighted(), ["B.mp4"])
+            with patch.object(m, "video_info", side_effect=ValueError), patch.object(m.QMessageBox, "warning"):
+                w.btn_load_video.click()
+            self.assertEqual(highlighted(), ["B.mp4"])
+            w.video_search.setText("A.mp4")
+            self.assertTrue(videos.item(1).isHidden())
+            w.video_search.clear()
+            self.assertEqual(highlighted(), ["B.mp4"])
+            w._show_folder(str(other))
+            self.assertEqual(highlighted(), [])
+            w._show_folder(str(folder))
+            self.assertEqual(highlighted(), ["B.mp4"])
+            self.assertEqual(videos.currentRow(), 1)
+            videos.setCurrentRow(0)
+            w.btn_load_video.click()
+            self.assertEqual(highlighted(), ["A.mp4"])
+
     def test_search_enter_loads_video_and_opens_recording_tab(self):
         import numpy as np
         folder = self.path.parent
@@ -1319,6 +1368,192 @@ class LabelTests(unittest.TestCase):
                 w.video_thread.wait()
             w.hide()
 
+    def test_key_setup_follows_new_videos_but_labels_do_not(self):
+        import numpy as np
+        folder = self.path.parent
+        settings_path = str(folder / "prefs.ini")
+        paths = [folder / "A.avi", folder / "B.avi"]
+        for video, count in zip(paths, [35, 13]):
+            writer = m.cv2.VideoWriter(str(video), m.cv2.VideoWriter_fourcc(*"MJPG"), 30, (32, 32))
+            self.assertTrue(writer.isOpened())
+            for n in range(count):
+                writer.write(np.full((32, 32, 3), n, dtype=np.uint8))
+            writer.release()
+
+        def window():
+            w = m.MainWindow(m.QSettings(settings_path, m.QSettings.IniFormat))
+            def cleanup():
+                if w.video_thread:
+                    w.video_thread.stop()
+                    w.video_thread.wait()
+                w.deleteLater()
+            self.addCleanup(cleanup)
+            return w
+
+        def load(w, path):
+            w._show_folder(str(folder), path.name)
+            w.btn_load_video.click()
+            self.assertEqual(w.current_video_path, path.name)
+            for _ in range(200):
+                if w._pending_seek is None:
+                    return
+                QTest.qWait(10)
+            self.fail("Video failed to load")
+
+        def configure(dialog):
+            dialog.combos[0].setCurrentIndex(2)
+            dialog.combos[1].setCurrentIndex(1)
+            dialog.keys[:2] = [(m.Qt.Key_F, 33), (m.Qt.Key_D, 32)]
+            dialog.apply_slots()
+            return dialog.result()
+
+        w = window()
+        load(w, paths[0])
+        w.edit_behaviors.setText("Walk, Groom")
+        w.btn_set_behaviors.click()
+        with patch.object(m.KeySlotsDialog, "exec_", configure):
+            w.btn_slots.click()
+        expected = w._key_setup()
+        self.assertEqual(expected["keys"][:2], [[1, m.Qt.Key_F, 33], [0, m.Qt.Key_D, 32]])
+        persistent = dict(names=expected["names"], keys=[row[:] for row in expected["keys"]])
+        persistent["keys"][:2] = [[0, m.Qt.Key_F, 33], [1, m.Qt.Key_D, 32]]
+        w.slot_ui[0]["switch"].click()
+        self.assertEqual(sum(w.frame_flags[1]), 1)
+        with patch.object(w, "_choose_csv_output", return_value=(str(self.path), False)):
+            self.assertTrue(w.export_labels())
+        original = self.path.read_bytes()
+        for path, count in [(paths[1], 13), (paths[0], 35)]:
+            load(w, path)
+            self.assertEqual(w._key_setup(), expected)
+            self.assertEqual(w.frame_flags, [bytearray(count), bytearray(count)])
+            self.assertFalse(w.data_modified or w.history.count())
+            self.assertIsNone(w.csv_path)
+            w.navigation.setCurrentWidget(w.g_bm)
+            w.navigation.setCurrentWidget(w.recording_tab)
+            self.assertEqual(w._key_setup(), expected)
+        self.assertEqual(self.path.read_bytes(), original)
+        self.assertTrue(w.close())
+        resumed = window()
+        self.assertTrue(resumed.restore_last_session())
+        self.assertEqual(resumed._key_setup(), persistent)
+        self.assertTrue(resumed.close())
+        paths[0].unlink()
+        fresh = window()
+        self.assertFalse(fresh.restore_last_session())
+        load(fresh, paths[1])
+        self.assertEqual(fresh._key_setup(), persistent)
+
+    def test_apply_stores_only_shortcuts_and_cancel_does_not_replace_them(self):
+        w = self.w
+        settings = m.QSettings(str(self.path.parent / "keys.ini"), m.QSettings.IniFormat)
+        w.settings = settings
+        def configure(d):
+            d.keys[0] = (m.Qt.Key_F, 33)
+            d.keys[9] = (m.Qt.Key_Z, 44)
+            d.combos[0].setCurrentIndex(2)
+            d.combos[1].setCurrentIndex(1)
+            d.apply_slots()
+            return d.result()
+        with patch.object(m.KeySlotsDialog, "exec_", configure):
+            w.configure_slots()
+        self.assertEqual(settings.allKeys(), ["slot_shortcuts"])
+        keys = json.loads(settings.value("slot_shortcuts"))
+        self.assertEqual(keys[0], [m.Qt.Key_F, 33])
+        self.assertEqual(keys[9], [m.Qt.Key_Z, 44])
+        def cancel(d):
+            d.reset_keys()
+            self.assertEqual(d.combos[0].currentText(), "B")
+            self.assertEqual(d.buttons[0].text(), "1")
+            d.reject()
+            return d.result()
+        with patch.object(m.KeySlotsDialog, "exec_", cancel):
+            w.configure_slots()
+        self.assertEqual(w.slots[0]["key"], (m.Qt.Key_F, 33))
+        fresh = m.MainWindow(settings)
+        self.addCleanup(fresh.deleteLater)
+        fresh._set_behaviors(["A", "B"] + [str(i) for i in range(8)])
+        self.assertEqual(fresh.slots[0]["behavior"], 0)
+        self.assertEqual(fresh.slots[0]["key"], (m.Qt.Key_F, 33))
+        self.assertEqual(fresh.slots[9]["key"], (m.Qt.Key_Z, 44))
+
+    def test_shortcuts_follow_slots_when_csv_order_or_names_change(self):
+        w = self.w
+        def configure(d):
+            d.keys[0] = (m.Qt.Key_F, 33)
+            d.apply_slots()
+            return d.result()
+        with patch.object(m.KeySlotsDialog, "exec_", configure):
+            w.configure_slots()
+        for names in (["B", "A", "C"], ["Running", "Walking"], ["A", "B"]):
+            self.path.write_text("Frame," + ",".join(names) + "\n0,0,1\n1,1,0\n", encoding="utf-8")
+            w._import_csv(str(self.path))
+            self.assertEqual(w.behaviors, names)
+            self.assertEqual(w.slots[0]["behavior"], 0)
+            self.assertEqual(w.slots[0]["key"], (m.Qt.Key_F, 33))
+            self.assertEqual(w.slots[1]["behavior"], 1)
+            self.assertEqual(w.frame_flags[1][:2], b"\x01\x00")
+
+    def test_legacy_keys_keep_slot_numbers_without_pinning_behaviors(self):
+        settings = m.QSettings(str(self.path.parent / "old.ini"), m.QSettings.IniFormat)
+        old = self.w._key_setup()
+        old["keys"][0] = [1, m.Qt.Key_F, 33]
+        old["keys"][1] = [0, m.Qt.Key_3, 4]
+        old["saved"] = [0, 1]
+        settings.setValue("default_key_slots", json.dumps(old))
+        fresh = m.MainWindow(settings)
+        self.addCleanup(fresh.deleteLater)
+        self.assertEqual(fresh.behavior_names, [])
+        fresh._set_behaviors(["A", "B", "C"])
+        self.assertEqual(fresh.slots[0]["behavior"], 0)
+        self.assertEqual(fresh.slots[0]["key"], (m.Qt.Key_F, 33))
+        self.assertEqual(fresh.slots[1]["behavior"], 1)
+        self.assertEqual(fresh.slots[1]["key"], (m.Qt.Key_3, 4))
+        self.assertEqual(len(set(k for k, _ in fresh.shortcuts)), 10)
+        fresh.slots[0]["key"] = (m.Qt.Key_D, 32)
+        def accept(d):
+            d.apply_slots()
+            return d.result()
+        with patch.object(m.KeySlotsDialog, "exec_", accept):
+            fresh.configure_slots()
+        reopened = m.MainWindow(settings)
+        self.addCleanup(reopened.deleteLater)
+        self.assertEqual(reopened.slots[0]["key"], (m.Qt.Key_D, 32))
+
+    def test_invalid_shortcuts_and_duplicates_are_rejected(self):
+        d = m.KeySlotsDialog(self.w)
+        self.addCleanup(d.deleteLater)
+        d.keys[9] = d.keys[0]
+        d.apply_slots()
+        self.assertNotEqual(d.result(), m.QDialog.Accepted)
+        self.assertIn("1 and 10", d.message.text())
+        settings = m.QSettings(str(self.path.parent / "bad.ini"), m.QSettings.IniFormat)
+        for invalid in ["{bad", "[]", json.dumps(d.keys), json.dumps([[m.Qt.Key_Shift, 0]] + d.keys[1:])]:
+            settings.setValue("slot_shortcuts", invalid)
+            w = m.MainWindow(settings)
+            self.addCleanup(w.deleteLater)
+            self.assertEqual(w.slots[0]["key"], (m.Qt.Key_1, 0))
+
+    def test_legacy_default_migration_ignores_old_temporary_keys(self):
+        settings = m.QSettings(str(self.path.parent / "old.ini"), m.QSettings.IniFormat)
+        old = self.w._key_setup()
+        settings.setValue("default_key_slots", json.dumps(old))
+        old["keys"][0] = [0, m.Qt.Key_Z, 44]
+        settings.setValue("behavior_setup", json.dumps(old))
+        fresh = m.MainWindow(settings)
+        self.addCleanup(fresh.deleteLater)
+        fresh._set_behaviors(fresh.behavior_names)
+        self.assertEqual(fresh.slots[0]["key"], (m.Qt.Key_A, 0))
+        self.assertEqual(fresh.slots[1]["key"], (m.Qt.Key_B, 0))
+
+    def test_invalid_saved_setup_falls_back_to_factory_keys(self):
+        settings = m.QSettings(str(self.path.parent / "broken.ini"), m.QSettings.IniFormat)
+        settings.setValue("behavior_setup", "{bad")
+        settings.setValue("default_key_slots", json.dumps({"names":["A"], "keys":[[2, 1, 0]]*10}))
+        w = m.MainWindow(settings)
+        self.addCleanup(w.deleteLater)
+        self.assertIsNone(w.working_setup)
+        self.assertEqual(w.slots[0]["key"], (m.Qt.Key_1, 0))
+
     def test_resume_saved_work_or_start_blank(self):
         import numpy as np
         folder = self.path.parent
@@ -1353,6 +1588,7 @@ class LabelTests(unittest.TestCase):
         self.addCleanup(restored.deleteLater)
         try:
             self.assertTrue(restored.restore_last_session())
+            self.assertTrue(restored.list_videos.currentItem().data(m.Qt.UserRole))
             self.assertIs(restored.navigation.currentWidget(), restored.recording_tab)
             for _ in range(300):
                 if restored._pending_seek is None:
@@ -1361,8 +1597,9 @@ class LabelTests(unittest.TestCase):
             self.assertIsNone(restored._pending_seek)
             self.assertEqual(restored._current_position, 23)
             self.assertEqual(restored.frame_flags, w.frame_flags)
-            self.assertEqual(restored.slots[1]["key"], (m.Qt.Key_CapsLock, 58))
-            self.assertIsNone(restored.slots[0]["key"])
+            # Neither legacy session shortcuts nor shifted symbols override defaults.
+            self.assertEqual(restored.slots[1]["key"], (m.Qt.Key_2, 0))
+            self.assertEqual(restored.slots[0]["key"], (m.Qt.Key_1, 0))
             self.assertEqual(restored.slots[0]["behavior"], 0)
             self.assertEqual(restored.slider.selection, (4, 46))
             self.assertEqual(restored.spin_limit.value(), 5)
@@ -1425,11 +1662,19 @@ for _ in range(300):
     QTest.qWait(10)
 assert w._pending_seek is None
 w._import_csv(str(folder / "out.csv"))
+def temporary_assignment():
+    dialog = app.activeModalWidget()
+    dialog.capture(0)
+    QTest.keyClick(dialog, m.Qt.Key_A)
+    dialog.apply_slots()
+m.QTimer.singleShot(0, temporary_assignment)
+w.configure_slots()
+assert w.slots[0]["key"][0] == m.Qt.Key_A
 w.spin_limit.setValue(0)
 w.spin_limit_sec.setValue(1)
 w._display_frame(m.QImage(8, 8, m.QImage.Format_RGB32), 8, seeked=True)
 w.check_record.click()
-QTest.keyPress(w, m.Qt.Key_1)
+QTest.keyPress(w, m.Qt.Key_A)
 w._current_position = 26
 w._apply_held_keys()
 assert w.slots[0]["pressed"] and w._autosave_timer.isActive()
@@ -1464,6 +1709,7 @@ os._exit(2)
                 QTest.qWait(10)
             self.assertEqual(w._current_position, 26)
             self.assertEqual(w._limit_seconds(), 1)
+            self.assertEqual(w.slots[0]["key"][0], m.Qt.Key_1)
             self.assertEqual(w.slider._intervals(0), [(8, 26)])
             self.assertEqual(w.slider._intervals(1), [(11, 11)])
             self.assertTrue(w.data_modified)

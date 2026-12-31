@@ -22,7 +22,8 @@ from PyQt5.QtWidgets import (
      QPushButton, QLineEdit, QLabel, QCheckBox, QSpinBox, QDoubleSpinBox,
     QListWidget, QMessageBox, QGridLayout, QVBoxLayout, QHBoxLayout,
     QGroupBox, QDialog, QTableWidget, QTableWidgetItem, QHeaderView, QAbstractItemView,
-    QScrollArea, QTabWidget, QRadioButton, QMenu, QUndoStack, QUndoCommand, QButtonGroup
+    QScrollArea, QTabWidget, QRadioButton, QMenu, QUndoStack, QUndoCommand, QButtonGroup,
+    QStyledItemDelegate
  )
 
 def sparse_avi_frame_slots(path, frame_count):
@@ -367,6 +368,38 @@ class VideoThread(QThread):
         ##################
 
 # ------------------------------ Video Viewer (zoom/pan) ------------------------------
+class VideoFileDelegate(QStyledItemDelegate):
+    """Keep the open video distinct from the selection used by Load video."""
+    def paint(self, painter, option, index):
+        if not index.data(Qt.UserRole):
+            return super().paint(painter, option, index)
+        painter.save()
+        rect = option.rect
+        painter.fillRect(rect, QColor("#dbeafe"))
+        painter.fillRect(rect.left(), rect.top(), 4, rect.height(), QColor("#2563d4"))
+        font = QFont(option.font)
+        font.setWeight(QFont.DemiBold)
+        font.setPixelSize(12)
+        painter.setFont(font)
+        badge = rect.adjusted(0, 5, -8, -5)
+        badge.setLeft(badge.right() - painter.fontMetrics().horizontalAdvance("Loaded") - 15)
+        painter.setRenderHint(painter.Antialiasing)
+        painter.setPen(Qt.NoPen)
+        painter.setBrush(QColor("#215dc4"))
+        painter.drawRoundedRect(badge, 5, 5)
+        painter.setPen(Qt.white)
+        painter.drawText(badge, Qt.AlignCenter, "Loaded")
+        font = QFont(option.font)
+        font.setWeight(QFont.DemiBold)
+        painter.setFont(font)
+        painter.setPen(QColor("#123f85"))
+        name = rect.adjusted(10, 0, 0, 0)
+        name.setRight(badge.left() - 8)
+        text = painter.fontMetrics().elidedText(index.data(), Qt.ElideMiddle, name.width())
+        painter.drawText(name, Qt.AlignLeft | Qt.AlignVCenter, text)
+        painter.restore()
+
+
 class VideoViewer(QGraphicsView):
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -670,14 +703,15 @@ class KeySlotsDialog(QDialog):
     def __init__(self, window):
         super().__init__(window)
         self.setWindowTitle("Key slots")
-        self.setMinimumWidth(456)
+        self.setMinimumWidth(488)
         layout = QVBoxLayout(self)
         layout.setContentsMargins(18, 16, 18, 16)
         layout.setSpacing(10)
         header = QLabel("Key slots")
         header.setStyleSheet("font-size: 18px; font-weight: 600;")
         layout.addWidget(header)
-        note = QLabel("Shift + behavior key erases that behavior. Assign keys without Shift.")
+        note = QLabel("Apply saves shortcuts by slot for future sessions. "
+                      "Behavior assignments are not saved with the keys.")
         note.setWordWrap(True)
         note.setStyleSheet("background: #e5efff; color: #1b4f98; padding: 7px; border-radius: 4px;")
         layout.addWidget(note)
@@ -711,9 +745,10 @@ class KeySlotsDialog(QDialog):
             grid.addWidget(button, i+1, 2)
         actions = QHBoxLayout()
         layout.addLayout(actions)
-        defaults = QPushButton("Reset defaults")
-        defaults.clicked.connect(self.defaults)
-        actions.addWidget(defaults)
+        reset = QPushButton("Reset 1–0")
+        reset.setToolTip("Reset shortcuts to 1 through 9 and 0 without changing behaviors.")
+        reset.clicked.connect(self.reset_keys)
+        actions.addWidget(reset)
         actions.addStretch()
         cancel = QPushButton("Cancel")
         cancel.clicked.connect(self.reject)
@@ -725,10 +760,9 @@ class KeySlotsDialog(QDialog):
         for btn in self.findChildren(QPushButton):
             btn.setAutoDefault(False)
 
-    def defaults(self):
+    def reset_keys(self):
         self._cancel_capture()
-        for i, combo in enumerate(self.combos):
-            combo.setCurrentIndex(i+1 if combo.count() > i+1 else 0)
+        for i in range(len(self.keys)):
             self.keys[i] = (Qt.Key_0 + (i+1) % 10, 0)
             self._show_key(i)
 
@@ -739,7 +773,7 @@ class KeySlotsDialog(QDialog):
         self._cancel_capture()
         self.capturing = index
         self.buttons[index].setText("Press key...")
-        self.message.setText("Press a key. Esc cancels. Space and the arrow keys control playback.")
+        self.message.setText("Press a key without Shift. Shift + key erases a label. Esc cancels.")
         self.setFocus()
 
     def _cancel_capture(self):
@@ -769,19 +803,20 @@ class KeySlotsDialog(QDialog):
 
     def apply_slots(self):
         self._cancel_capture()
-        used, shortcuts = set(), set()
+        used, shortcuts = set(), {}
         for i, combo in enumerate(self.combos):
             bi = combo.currentIndex()
-            if not bi:
-                continue
-            if self.keys[i] and reserved_for_erase(self.keys[i][0]):
+            if not self.keys[i] or reserved_for_erase(self.keys[i][0]):
                 self.message.setText(f"Slot {i+1} needs a key without Shift.")
                 return
-            if bi in used or not self.keys[i] or self.keys[i][0] in shortcuts:
-                self.message.setText(f"Check slot {i+1}. Each assigned behavior and key must be unique.")
+            if self.keys[i][0] in shortcuts:
+                self.message.setText(f"Slots {shortcuts[self.keys[i][0]]} and {i+1} need different shortcuts.")
+                return
+            shortcuts[self.keys[i][0]] = i+1
+            if bi and bi in used:
+                self.message.setText(f"Check slot {i+1}. Each behavior can be assigned only once.")
                 return
             used.add(bi)
-            shortcuts.add(self.keys[i][0])
         self.accept()
 
 
@@ -910,6 +945,10 @@ class MainWindow(QMainWindow):
     def __init__(self, settings=None, recovery_dir=None):
         super().__init__()
         self.settings = settings
+        self.shortcuts = self._read_shortcuts()
+        previous = self._read_setup("behavior_setup") or self._read_setup("last_session")
+        self.behavior_names = previous["names"] if previous else []
+        self.working_setup = None
         self.recovery_dir = Path(recovery_dir) if recovery_dir is not None else None
         self._draft = self._writer = None
         self._autosave_pending = False
@@ -1009,6 +1048,9 @@ class MainWindow(QMainWindow):
         f.addLayout(search)
         self.btn_open_folder = QPushButton("Open folder")
         self.list_videos = QListWidget()
+        self.list_videos.setItemDelegate(VideoFileDelegate(self.list_videos))
+        self._loaded_video_file = None
+        self._loaded_video_item = None
         self.list_videos.setUniformItemSizes(True)
         self.list_videos.setTextElideMode(Qt.ElideMiddle)
         self.list_videos.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
@@ -2044,13 +2086,111 @@ class MainWindow(QMainWindow):
             self.statusBar().showMessage("Cannot access the recovery folder.", 6000)
         return False
 
+    # ---------- reusable behavior and key settings ----------
+    def _key_setup(self):
+        return dict(names=list(self.behaviors),
+                    keys=[[sl["behavior"], *(sl["key"] or (0, 0))] for sl in self.slots])
+
+    @staticmethod
+    def _validate_names(names):
+        if (not isinstance(names, list) or any(not isinstance(n, str) or not n.strip() for n in names)
+                or len(set(names)) != len(names)):
+            raise ValueError("Invalid behavior list")
+
+    @classmethod
+    def _validate_setup(cls, names, keys):
+        cls._validate_names(names)
+        if not isinstance(keys, list) or len(keys) != cls.SLOTS:
+            raise ValueError("Invalid key slots")
+        used, shortcuts = set(), set()
+        for index, key, scan in keys:
+            if not (type(key) is int and 0 <= key <= 0x1ffffff and type(scan) is int and scan >= 0):
+                raise ValueError("Invalid key")
+            if index is not None:
+                if type(index) is not int or not 0 <= index < len(names) or index in used or key in shortcuts:
+                    raise ValueError("Invalid key mapping")
+                used.add(index)
+                if key:
+                    shortcuts.add(key)
+
+    def _read_setup(self, setting):
+        if self.settings is None:
+            return None
+        try:
+            saved = json.loads(self.settings.value(setting, "null"))
+            if saved:
+                if setting == "default_key_slots":
+                    self._validate_setup(saved["names"], saved["keys"])
+                    # In the earlier all-slots format, unused numeric slots
+                    # were still available when adding more behaviors.
+                    saved.setdefault("saved", [i for i, (bi, key, _) in enumerate(saved["keys"])
+                                                if bi is not None or key != Qt.Key_0 + (i+1) % 10])
+                    rows = saved["saved"]
+                    if not isinstance(rows, list) or any(type(i) is not int or not 0 <= i < self.SLOTS for i in rows):
+                        return None
+                    return saved
+                self._validate_names(saved["names"])
+                if saved["names"]:
+                    return dict(names=saved["names"])
+        except (KeyError, TypeError, ValueError, RecursionError):
+            pass
+        return None
+
+    def _read_shortcuts(self):
+        # Shortcuts are indexed by slot, independent of the video's CSV columns.
+        numbers = [(Qt.Key_0 + (i+1) % 10, 0) for i in range(self.SLOTS)]
+        if self.settings is None:
+            return numbers
+        if self.settings.contains("slot_shortcuts"):
+            try:
+                keys = json.loads(self.settings.value("slot_shortcuts"))
+                if isinstance(keys, list) and len(keys) == self.SLOTS and all(
+                        type(key) is int and 0 < key <= 0x1ffffff and not reserved_for_erase(key)
+                        and type(scan) is int and scan >= 0 for key, scan in keys
+                ) and len({key for key, _ in keys}) == self.SLOTS:
+                    return [(key, scan) for key, scan in keys]
+            except (TypeError, ValueError, RecursionError):
+                pass
+            return numbers
+
+        # Older versions saved a behavior with each key. Keep just the keys,
+        # giving explicitly saved slots priority over the automatic digits.
+        legacy = self._read_setup("default_key_slots")
+        if not legacy:
+            return numbers
+        keys = numbers.copy()
+        used = set()
+        rows = legacy["saved"]
+        for i in sorted(range(self.SLOTS), key=lambda i: (i not in rows, legacy["keys"][i][0] is None)):
+            _, key, scan = legacy["keys"][i]
+            if i in rows and key and not reserved_for_erase(key) and key not in used:
+                keys[i] = key, scan
+            elif keys[i][0] in used:
+                keys[i] = next(pair for pair in numbers if pair[0] not in used)
+            used.add(keys[i][0])
+        return keys
+
+    def _save_preference(self, name, value):
+        if self.settings is None:
+            return False
+        self.settings.setValue(name, json.dumps(value))
+        self.settings.sync()
+        if self.settings.status() != QSettings.NoError:
+            QMessageBox.warning(self, "Settings", "Could not save your changes for the next launch.")
+            return False
+        return True
+
+    def _remember_behaviors(self):
+        self.behavior_names = list(self.behaviors)
+        self.working_setup = self._key_setup()
+        self._save_preference("behavior_setup", {"names": self.behavior_names})
+
     # ---------- folder/video ----------
     def _session_state(self):
         path = os.path.abspath(self.video_thread.video_path)
         return dict(
             video=path, size=os.path.getsize(path), count=self.total_frames,
-            csv=self.csv_path, frame=self._current_position, names=self.behaviors,
-            keys=[[sl["behavior"], *(sl["key"] or (0, 0))] for sl in self.slots],
+            csv=self.csv_path, frame=self._current_position, **self._key_setup(),
             limit=self.spin_limit.value(), limit_sec=self.spin_limit_sec.value(), selection=self.slider.selection,
             interval_mode=self.interval_mode.isChecked(),
             sidebar=self.panes.sizes()[1], row_height=self._track_height, compact_tracks=True,
@@ -2098,8 +2238,8 @@ class MainWindow(QMainWindow):
             if count != state["count"]:
                 raise ValueError("Video length changed")
             names, flags = state["names"], None
-            if not isinstance(names, list) or any(not isinstance(n, str) or not n.strip() for n in names):
-                raise ValueError("Invalid behavior list")
+            keys = state["keys"]
+            self._validate_setup(names, keys)
             if draft is not None:
                 if csv_path is not None and not isinstance(csv_path, str):
                     return False
@@ -2111,19 +2251,6 @@ class MainWindow(QMainWindow):
                 columns, flags, _, _ = read_csv_labels(csv_path, count, slots, restoring=True)
                 if names != columns:
                     raise ValueError("Behavior columns changed")
-            keys = state["keys"]
-            if not isinstance(keys, list) or len(keys) != self.SLOTS:
-                raise ValueError("Invalid key slots")
-            used, shortcuts = set(), set()
-            for index, key, scan in keys:
-                if not (type(key) is int and 0 <= key <= 0x1ffffff and type(scan) is int and scan >= 0):
-                    raise ValueError("Invalid key")
-                if index is not None:
-                    if type(index) is not int or not 0 <= index < len(names) or index in used or key in shortcuts:
-                        raise ValueError("Invalid key mapping")
-                    used.add(index)
-                    if key:
-                        shortcuts.add(key)
             selection = state["selection"]
             if selection is not None:
                 start, end = map(int, selection)
@@ -2151,12 +2278,10 @@ class MainWindow(QMainWindow):
         self.spin_limit_sec.setValue(limit_sec)
         self.capture_modes.button(int(state.get("interval_mode") is True)).setChecked(True)
         if names:
-            self.edit_behaviors.setText(", ".join(names))
+            # CSV and recovery files own their columns, never the shortcuts.
             self._set_behaviors(names, flags)
-            for slot, (index, key, scan) in zip(self.slots, keys):
-                # Keep old sessions and recovery copies usable even with obsolete shortcuts.
-                slot.update(behavior=index, key=(key, scan) if key and not reserved_for_erase(key) else None)
-            self._refresh_slots()
+            if not self.behavior_names:
+                self._remember_behaviors()
             self._set_csv_source(csv_path, "Recovered" if draft else "Imported")
         self.slider.set_selection(selection)
         for bookmark in bookmarks:
@@ -2186,17 +2311,38 @@ class MainWindow(QMainWindow):
         self.navigation.setCurrentWidget(self.g_file)
         with QSignalBlocker(self.video_search):
             self.video_search.clear()
+        self._loaded_video_item = None
         self.list_videos.clear()
         self.list_videos.addItems(files)
         for row, filename in enumerate(files):
             self.list_videos.item(row).setToolTip(filename)
         self.video_count.setText("1 file" if len(files) == 1 else f"{len(files):,} files")
         self.video_folder = folder
+        self._mark_loaded_video()
         if files:
-            self.list_videos.setCurrentRow(files.index(selected) if selected in files else 0)
+            if selected in files:
+                self.list_videos.setCurrentRow(files.index(selected))
+            else:
+                self.list_videos.setCurrentItem(self._loaded_video_item or self.list_videos.item(0))
         if not self.video_loaded:
             self.empty_title.setText("Select a video to begin" if files else "No videos in this folder")
             self.empty_open.setText("Open another folder")
+
+    def _mark_loaded_video(self):
+        if self._loaded_video_item is not None:
+            self._loaded_video_item.setData(Qt.UserRole, None)
+            self._loaded_video_item.setData(Qt.AccessibleDescriptionRole, None)
+            self._loaded_video_item = None
+        if not self._loaded_video_file:
+            return
+        folder, filename = os.path.split(self._loaded_video_file)
+        if folder != os.path.normcase(os.path.abspath(self.video_folder)):
+            return
+        matches = self.list_videos.findItems(filename, Qt.MatchFixedString)
+        if matches:
+            self._loaded_video_item = matches[0]
+            self._loaded_video_item.setData(Qt.UserRole, True)
+            self._loaded_video_item.setData(Qt.AccessibleDescriptionRole, "Loaded video")
 
     def _filter_videos(self, text):
         query = text.strip().casefold()
@@ -2272,19 +2418,16 @@ class MainWindow(QMainWindow):
         self._sync_position()
 
         self.video_loaded = True
+        self._loaded_video_file = os.path.normcase(os.path.abspath(path))
+        self._mark_loaded_video()
         self.list_bookmarks.clear()
 
-        # reset behaviors/flags when loading new video
-        self.behaviors = []
-        self.frame_flags = []
-        self.check_erase.setChecked(False)
+        # A new document reuses the setup, never the previous video's flags.
+        # Restored documents get their own saved layout and labels below.
         self.frame_index = list(range(self.total_frames))
-        self.edit_behaviors.setEnabled(True)
-        self.record_mode.setCurrentIndex(0)
-        self._reset_slots()
-        self.record_total_ms = 0
-        self._set_total_label_text(0)
-        self._rebuild_key_index()
+        setup = self.working_setup if resume_at is None else None
+        names = setup["names"] if setup else self.behavior_names
+        self._set_behaviors(list(names) if resume_at is None else [], setup=setup)
         self._position_overlays()
         self._request_seek(resume_at or 0)
         self.navigation.setCurrentWidget(self.recording_tab)
@@ -2533,17 +2676,22 @@ class MainWindow(QMainWindow):
                 QMessageBox.Yes | QMessageBox.Cancel, QMessageBox.Cancel) != QMessageBox.Yes:
             return False
         self._set_behaviors(names)
+        self._remember_behaviors()
         self._set_csv_source()
-        self.statusBar().showMessage("Default keys are 1 to 9 and 0. Use Key slots to customize.", 4500)
+        self.statusBar().showMessage("Behavior setup saved. Use Key slots to change shortcuts.", 4500)
         return True
 
-    def _set_behaviors(self, names, flags=None):
+    def _set_behaviors(self, names, flags=None, *, setup=None):
         self.history.clear()
+        if setup is None:
+            setup = self.working_setup
         self.behaviors = names
+        self.edit_behaviors.setText(", ".join(names))
+        self.edit_behaviors.setCursorPosition(0)
         self.frame_flags = flags if flags is not None else [bytearray(self.total_frames) for _ in names]
         self.check_erase.setChecked(False)
         self.record_mode.setCurrentIndex(0)
-        self._reset_slots()
+        self._reset_slots(setup)
         self.record_total_ms = 0
         self._set_total_label_text(0)
 
@@ -2553,12 +2701,13 @@ class MainWindow(QMainWindow):
         self.update_ui_state()
         self._refresh_slot_title_styles()
 
-    def _reset_slots(self):
-        # The first ten behaviors are ready to use immediately. Other CSV columns
-        # remain available for assignment and export.
-        for i, sl in enumerate(self.slots):
-            bi = i if i < len(self.behaviors) else None
-            sl.update(behavior=bi, key=(Qt.Key_0 + (i+1) % 10, 0), pressed=False, last_position=None)
+    def _reset_slots(self, setup=None):
+        # Keep manual selections for the same list in this session only.
+        # Different CSV columns always start in their own order.
+        same_list = setup and setup["names"] == self.behaviors
+        for i, key in enumerate(self.shortcuts):
+            bi = setup["keys"][i][0] if same_list else (i if i < len(self.behaviors) else None)
+            self.slots[i].update(behavior=bi, key=key, pressed=False, last_position=None)
             self.overlay_labels[i].hide()
         self._refresh_slots()
 
@@ -2597,6 +2746,10 @@ class MainWindow(QMainWindow):
                 sl['behavior'] = combo.currentIndex()-1 if combo.currentIndex() else None
                 sl['key'] = key
             self._refresh_slots()
+            self.working_setup = self._key_setup()
+            self.shortcuts = list(dialog.keys)
+            if self._save_preference("slot_shortcuts", self.shortcuts):
+                self.statusBar().showMessage("Shortcuts saved by slot.", 4000)
             self._queue_autosave()
         dialog.deleteLater()
         self.setFocus()
@@ -3034,8 +3187,9 @@ class MainWindow(QMainWindow):
         except (OSError, ValueError, csv.Error) as e:
             QMessageBox.warning(self, "Import Failed", str(e))
             return
-        self.edit_behaviors.setText(", ".join(names))
         self._set_behaviors(names, flags)
+        if self.working_setup is None and not self.behavior_names:
+            self._remember_behaviors()
         self._set_csv_source(path, "Imported")
         if legacy:
             QMessageBox.information(self, "AVI timeline", "This CSV uses image numbers. Labels now include the time each image stayed on screen. Export uses timeline frame numbers.")
