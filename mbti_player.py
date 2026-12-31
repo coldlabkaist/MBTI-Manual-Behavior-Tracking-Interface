@@ -1,12 +1,74 @@
 """Playback controls and visual styling for the MBTI desktop app."""
 from bisect import bisect_right
 from PyQt5.QtCore import Qt, QPointF, QRectF, QSize, pyqtSignal
-from PyQt5.QtGui import QColor, QFont, QIcon, QPainter, QPen, QPixmap, QPolygonF
-from PyQt5.QtWidgets import QComboBox, QSlider, QSplitter, QSplitterHandle
+from PyQt5.QtGui import QColor, QFont, QFontMetrics, QIcon, QPainter, QPen, QPixmap, QPolygonF
+from PyQt5.QtWidgets import QComboBox, QSlider, QSplitter, QSplitterHandle, QWidget
 
 
 TRACK_COLORS = ("#316ae0", "#dc8122", "#14a0be", "#dc5273", "#8957cc",
                 "#63962d", "#36539f", "#c29212", "#c550a6", "#817663")
+
+
+class BehaviorBadge(QWidget):
+    """A mouse-transparent video overlay for a single held behavior."""
+    def __init__(self, parent):
+        super().__init__(parent)
+        self.setAttribute(Qt.WA_TransparentForMouseEvents)
+        self.hide()
+        self.label_font = QFont("Segoe UI")
+        self.label_font.setPixelSize(13)
+        self.label_font.setWeight(QFont.DemiBold)
+        self.key_font = QFont(self.label_font)
+        self.key_font.setPixelSize(12)
+        self.key_font.setBold(True)
+        self.action_font = QFont(self.key_font)
+        self.action_font.setPixelSize(10)
+
+    def configure(self, key, name, behavior, erasing):
+        self.key, self.name, self.erasing = key, name, erasing
+        self.color = QColor(TRACK_COLORS[behavior % len(TRACK_COLORS)])
+        # Choose the key text with the higher contrast against this track.
+        r, g, b, _ = self.color.getRgbF()
+        def linear(c):
+            return c / 12.92 if c <= .04045 else ((c + .055) / 1.055) ** 2.4
+        luminance = .2126 * linear(r) + .7152 * linear(g) + .0722 * linear(b)
+        self.key_ink = Qt.black if luminance > .179 else Qt.white
+        self.key_width = max(26, QFontMetrics(self.key_font).horizontalAdvance(key) + 12)
+        self.preferred_width = self.key_width + QFontMetrics(self.label_font).horizontalAdvance(name)
+        self.preferred_width += 24 + (52 if erasing else 0)
+        self.setAccessibleName(f"{key}  {'Erase ' if erasing else ''}{name}")
+        self.update()
+
+    def paintEvent(self, event):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        width, height = self.width(), self.height()
+        p.setPen(QPen(QColor("#d72c45" if self.erasing else "#c8d4df"), 1))
+        p.setBrush(QColor(255, 246, 247, 248) if self.erasing else QColor(255, 255, 255, 245))
+        p.drawRoundedRect(QRectF(.5, .5, width-1, height-1), 8, 8)
+        p.setPen(Qt.NoPen)
+        p.setBrush(self.color)
+        p.drawRoundedRect(QRectF(5, 5, self.key_width, height-10), 5, 5)
+        p.setFont(self.key_font)
+        p.setPen(self.key_ink)
+        p.drawText(5, 0, self.key_width, height, Qt.AlignCenter, self.key)
+        left, right = self.key_width + 13, width - 9
+        if self.erasing:
+            compact = width < self.preferred_width and right - left < 80
+            tag_width = 20 if compact else 46
+            x = width - tag_width - 6
+            p.setBrush(QColor("#bf1933"))
+            p.setPen(Qt.NoPen)
+            p.drawRoundedRect(QRectF(x, 7, tag_width, height-14), 4, 4)
+            p.setFont(self.key_font if compact else self.action_font)
+            p.setPen(Qt.white)
+            p.drawText(x, 0, tag_width, height, Qt.AlignCenter, "−" if compact else "ERASE")
+            right = x - 6
+        p.setFont(self.label_font)
+        p.setPen(QColor("#96142b" if self.erasing else "#142840"))
+        room = max(0, right-left)
+        text = p.fontMetrics().elidedText(self.name, Qt.ElideRight, room)
+        p.drawText(left, 0, room, height, Qt.AlignVCenter | Qt.AlignLeft, text)
 
 
 STYLE = """

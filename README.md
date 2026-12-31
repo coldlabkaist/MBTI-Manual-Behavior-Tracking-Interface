@@ -41,6 +41,10 @@ In **Interval**, keep holding **→** to scan forward. Press and release a behav
 - **Overwrite labels** replaces assigned behaviors on frames played in Live or inside an interval confirmed on release. Stopping early preserves the remaining frames. In Live, replaying a section in Overwrite can replace labels you just recorded.
 - **Shift + behavior key** erases just that behavior in either mode. For example, if **1** means Walking, **Shift + 1** erases Walking. Release the behavior key to finish. Shift and shifted symbols such as **!** are reserved. For repeated erasing in Add, enable **Erase mode**.
 
+With **Show overlay** enabled, each held key appears beside its behavior name in the top-left corner of the video. The key color matches the behavior track even after you reassign a shortcut. A red **ERASE** tag or a compact minus sign indicates deletion. In this example, **Shift + 3** erases Rearing while the other behaviors are being labeled.
+
+<img width="600" height="94" alt="Ten held behavior keys with a red ERASE indicator on Rearing" src="docs/images/key-overlay.png" />
+
 ### **Data Preview**
 
 <img width="1000" height="700" alt="Behavior totals in time and frames with active labels highlighted" src="docs/images/data-preview.png" />

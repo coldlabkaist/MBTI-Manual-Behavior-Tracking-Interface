@@ -522,6 +522,42 @@ class LabelTests(unittest.TestCase):
         self.assertEqual(sum(w.frame_flags[0]), 0)
         self.assertEqual(w._behavior_total(0), (0, 0))
 
+    def test_badges_follow_behavior_colors_and_only_show_held_keys(self):
+        w = self.w
+        w._set_behaviors([f"Behavior {i+1}" for i in range(9)] + ["A long name " * 10])
+        w.slots[0]["behavior"], w.slots[9]["behavior"] = 9, 0
+        w._refresh_slots()
+        w.resize(1200, 800)
+        w.show()
+        self.app.processEvents()
+        w.interval_mode.click()
+        w.check_record.click()
+        badges = w.overlay_labels
+        QTest.keyPress(w, m.Qt.Key_0, m.Qt.ShiftModifier)
+        self.assertTrue(badges[9].erasing)
+        self.assertEqual(badges[9].color.name(), m.TRACK_COLORS[0])
+        self.assertEqual(badges[9].key, "0")
+        self.assertEqual(badges[9].x(), 10)
+        for i in range(1, 10):
+            QTest.keyPress(w, m.Qt.Key_0+i)
+        self.app.processEvents()
+        self.assertEqual(len(set(b.color.name() for b in badges)), 10)
+        self.assertEqual(badges[0].name, w.behaviors[9])
+        for i, badge in enumerate(badges):
+            self.assertTrue(badge.isVisible())
+            self.assertTrue(w.view.viewport().rect().contains(badge.geometry()))
+            self.assertFalse(any(badge.geometry().intersects(b.geometry()) for b in badges[:i]))
+        w.check_overlay.click()
+        self.assertTrue(all(b.isHidden() for b in badges))
+        w.check_overlay.click()
+        self.assertTrue(all(b.isVisible() for b in badges))
+        QTest.keyRelease(w, m.Qt.Key_1)
+        self.assertTrue(badges[0].isHidden())
+        self.assertEqual(badges[1].x(), 10)
+        QTest.keyClick(w, m.Qt.Key_Escape)
+        self.assertTrue(all(b.isHidden() for b in badges))
+        w.hide()
+
     def test_shift_is_reserved_in_key_slots(self):
         dialog = m.KeySlotsDialog(self.w)
         self.addCleanup(dialog.deleteLater)

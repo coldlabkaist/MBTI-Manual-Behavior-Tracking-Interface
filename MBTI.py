@@ -13,7 +13,7 @@ from math import isfinite
 from struct import unpack_from
 from threading import Event, Thread
 from zlib import crc32
-from mbti_player import PaneSplitter, Selector, Timeline, symbol, STYLE, TRACK_COLORS
+from mbti_player import BehaviorBadge, PaneSplitter, Selector, Timeline, symbol, STYLE, TRACK_COLORS
 from PyQt5.QtCore import Qt, QSize, QThread, pyqtSignal, pyqtSlot, QTimer, QEvent, QSignalBlocker, QSettings
 from PyQt5.QtGui import QImage, QPixmap, QColor, QFont, QKeySequence, QTransform
 from PyQt5.QtWidgets import (
@@ -1216,8 +1216,9 @@ class MainWindow(QMainWindow):
         self.slots = [{'key': None, 'behavior': None, 'pressed': False,
                        'last_position': None} for _ in range(self.SLOTS)]
         self.key_to_slot = {}  # (qt_key, scan) -> slot_idx
-        self.overlay_labels = []
-        self._init_overlays()
+        self.overlay_labels = [BehaviorBadge(self.view.viewport()) for _ in range(self.SLOTS)]
+        self.check_overlay.toggled.connect(self._position_overlays)
+        self._position_overlays()
         self.view.viewport().installEventFilter(self)
 
         # Connect
@@ -1530,52 +1531,36 @@ class MainWindow(QMainWindow):
             return self.export_labels()
         return clicked is btn_discard
 
-    def _init_overlays(self):
-        from PyQt5.QtWidgets import QLabel
-        self.overlay_labels = []
-        self._overlay_colors = [
-            "rgba(217,  99,  78, 180)",
-            "rgba(242, 250,  97, 180)",
-            "rgba( 97, 250, 133, 180)",
-            "rgba(108, 152, 230, 180)",
-        ]
-        self._overlay_default_bg = "rgba(0,0,0,150)"
-        self._overlay_base_w = 200
-        self._overlay_h = 44
-
-        for _ in range(self.SLOTS):
-            lab = QLabel("", self.view.viewport())
-            lab.setVisible(False)
-            lab.setAlignment(Qt.AlignCenter)
-            lab.setFixedSize(self._overlay_base_w, self._overlay_h)
-            lab.setStyleSheet("color: white; font-weight: 600; border-radius: 8px;")
-            lab.setAttribute(Qt.WA_TransparentForMouseEvents, True)
-            lab.raise_()
-            self.overlay_labels.append(lab)
-        self._position_overlays()
-
     def _position_overlays(self):
         vp = self.view.viewport()
         w, h = vp.width(), vp.height()
-        margin = 10
-        gap = 8
-        n = len(self.overlay_labels)
-        if n == 0:
+        self.empty_title.setGeometry(0, h//2-46, w, 34)
+        self.empty_open.setGeometry((w-146)//2, h//2, 146, 34)
+        active = []
+        for sl, ui, badge in zip(self.slots, self.slot_ui, self.overlay_labels):
+            if not self.check_overlay.isChecked() or not sl['pressed'] or sl['behavior'] is None:
+                badge.hide()
+                continue
+            bi = sl['behavior']
+            badge.configure(ui["keylab"].text(), self.behaviors[bi], bi, sl['erasing'])
+            active.append(badge)
+        if not active:
             return
-        columns = min(5, max(1, w // 130))
-        labw = max(1, min(self._overlay_base_w, (w - 2*margin - gap*(columns-1)) // columns))
-        if hasattr(self, "empty_title"):
-            self.empty_title.setGeometry(0, h//2-46, w, 34)
-            self.empty_open.setGeometry((w-146)//2, h//2, 146, 34)
-        for i, lab in enumerate(self.overlay_labels):
-            bg = self._overlay_colors[i] if i < len(self._overlay_colors) else self._overlay_default_bg
-            lab.setStyleSheet(f"background: {bg}; color: white; font-weight: 700; border-radius: 8px;")
-            lab.setFixedSize(labw, self._overlay_h)
-            lab.move(margin + (i % columns)*(labw+gap), margin + (i // columns)*(self._overlay_h+gap))
-            lab.raise_()
-
-    def _set_overlay_text(self, slot_idx, text):
-        self.overlay_labels[slot_idx].setText(text)
+        # Only held keys occupy space. Keep two rows at typical video widths.
+        margin, gap, height = 10, 6, 34
+        available = max(1, w - 2*margin)
+        columns = min(len(active), 5, max(1, (available+gap)//146))
+        max_rows = max(1, (h-2*margin+gap)//(height+gap))
+        columns = max(columns, (len(active)+max_rows-1)//max_rows)
+        cell = max(1, (available+gap)//columns - gap)
+        for i, badge in enumerate(active):
+            if i % columns == 0:
+                x = margin
+            width = min(cell, 260, badge.preferred_width)
+            badge.setGeometry(x, margin + (i//columns)*(height+gap), width, height)
+            badge.show()
+            badge.raise_()
+            x += width + gap
 
     # ---------- UI states ----------
     def _limit_seconds(self):
@@ -2514,7 +2499,6 @@ class MainWindow(QMainWindow):
             keylab.setText(short if len(short) <= 4 else
                            keylab.fontMetrics().elidedText(short, Qt.ElideRight, keylab.width()-6))
             keylab.setToolTip(full)
-            self._set_overlay_text(i, name)
             self._update_slot_title(i)
         self._rebuild_key_index()
         self._refresh_slot_title_styles()
@@ -2682,7 +2666,7 @@ class MainWindow(QMainWindow):
                 self.history.push(LabelEdit(self.frame_flags, sl['hold_start'],
                                             {sl['behavior']: original}, sl['hold_value']))
             sl['last_position'] = None
-            self.overlay_labels[i].hide()
+            self._position_overlays()
             self._update_slot_title(i)
             self._refresh_slot_title_styles()
             if not self.is_playing:
@@ -3091,11 +3075,7 @@ class MainWindow(QMainWindow):
                     self._press_overwrite_key(bi, sl['erasing'])
                 self._update_slot_title(slot_idx)
                 self._refresh_slot_title_styles()
-                if self.check_overlay.isChecked():
-                    prefix = "ERASE  " if sl['erasing'] else ""
-                    self._set_overlay_text(slot_idx, prefix + self.behaviors[bi])
-                    self.overlay_labels[slot_idx].raise_()
-                    self.overlay_labels[slot_idx].show()
+                self._position_overlays()
             return
 
         # 3) globals
