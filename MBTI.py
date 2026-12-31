@@ -974,39 +974,63 @@ class MainWindow(QMainWindow):
         self.empty_open.setObjectName("primary")
         self.empty_open.clicked.connect(self.open_folder_dialog)
 
-        sidebar = QScrollArea()
-        sidebar.setWidgetResizable(True)
-        sidebar.setFrameShape(QScrollArea.NoFrame)
+        sidebar = QWidget()
+        sidebar.setObjectName("sidebar")
         self.panes.addWidget(sidebar)
         self.panes.setStretchFactor(0, 1)
         self.panes.setStretchFactor(1, 0)
         self.panes.handle(1).setToolTip("Drag to resize the side panel")
-        right = QWidget()
-        right.setObjectName("inspector")
-        sidebar.setWidget(right)
-        self.inspector = right
-        r = QVBoxLayout(right)
-        r.setContentsMargins(12, 12, 12, 12)
-        r.setSpacing(8)
-
-        # Group: File
+        side_layout = QVBoxLayout(sidebar)
+        side_layout.setContentsMargins(10, 8, 10, 10)
         self.navigation = QTabWidget()
-        r.addWidget(self.navigation, 1)
+        self.navigation.setDocumentMode(True)
+        self.navigation.setUsesScrollButtons(False)
+        self.navigation.setElideMode(Qt.ElideNone)
+        self.navigation.tabBar().setExpanding(True)
+        self.navigation.tabBar().setDrawBase(False)
+        side_layout.addWidget(self.navigation)
+
+        # The tabs stay put while each page scrolls independently.
         self.g_file = QWidget()
+        self.g_file.setObjectName("listPage")
         self.navigation.addTab(self.g_file, "Video files")
         f = QVBoxLayout(self.g_file)
-        f.setContentsMargins(8, 6, 8, 8)
+        f.setContentsMargins(10, 12, 10, 10)
+        f.setSpacing(8)
+        search = QHBoxLayout()
+        self.video_search = QLineEdit()
+        self.video_search.setPlaceholderText("Search video files")
+        self.video_search.setClearButtonEnabled(True)
+        self.video_search.setAccessibleName("Search video files")
+        self.video_count = QLabel("0 files")
+        self.video_count.setObjectName("caption")
+        search.addWidget(self.video_search, 1)
+        search.addWidget(self.video_count)
+        f.addLayout(search)
         self.btn_open_folder = QPushButton("Open folder")
         self.list_videos = QListWidget()
-        self.list_videos.setMinimumHeight(40)
-        self.list_videos.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Ignored)
+        self.list_videos.setUniformItemSizes(True)
+        self.list_videos.setTextElideMode(Qt.ElideMiddle)
+        self.list_videos.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         self.btn_load_video = QPushButton("Load video")
         self.btn_load_video.setObjectName("primary")
-        f.addWidget(self.list_videos)
+        self.btn_load_video.setEnabled(False)
+        f.addWidget(self.list_videos, 1)
         file_buttons = QHBoxLayout()
         file_buttons.addWidget(self.btn_open_folder)
         file_buttons.addWidget(self.btn_load_video)
         f.addLayout(file_buttons)
+
+        self.recording_tab = QScrollArea()
+        self.recording_tab.setWidgetResizable(True)
+        self.recording_tab.setFrameShape(QScrollArea.NoFrame)
+        self.navigation.addTab(self.recording_tab, "Behavior recording")
+        self.inspector = QWidget()
+        self.inspector.setObjectName("inspector")
+        self.recording_tab.setWidget(self.inspector)
+        r = QVBoxLayout(self.inspector)
+        r.setContentsMargins(0, 8, 0, 0)
+        r.setSpacing(8)
 
         # Group: Behaviors (input line -> set)
         self.g_beh = QGroupBox("Behaviors"); r.addWidget(self.g_beh)
@@ -1050,7 +1074,9 @@ class MainWindow(QMainWindow):
         rec.addWidget(self.check_record, 1, 2, 1, 2)
         self.spin_limit = RecordingLimitInput()
         self.spin_limit_sec = RecordingLimitInput()
-        limit_row = QHBoxLayout()
+        self.limit_controls = QWidget()
+        limit_row = QHBoxLayout(self.limit_controls)
+        limit_row.setContentsMargins(0, 0, 0, 0)
         limit_row.setSpacing(4)
         limit_row.addWidget(QLabel("Limit"))
         for field, maximum, suffix, unit in ((self.spin_limit, 999, " min", "minutes"),
@@ -1065,7 +1091,12 @@ class MainWindow(QMainWindow):
         self.spin_limit.setValue(1)
         self.lbl_rec_total_title = QLabel("Session  00:00.000")
         rec.addWidget(self.lbl_rec_total_title, 2, 0, 1, 2)
-        rec.addLayout(limit_row, 2, 2, 1, 2)
+        rec.addWidget(self.limit_controls, 2, 2, 1, 2)
+        self.selection_limit = QLabel()
+        self.selection_limit.setAlignment(Qt.AlignCenter)
+        self.selection_limit.setStyleSheet("background: #e5efff; color: #1b4f98; font-weight: 600; border-radius: 4px; padding: 5px;")
+        self.selection_limit.hide()
+        rec.addWidget(self.selection_limit, 2, 2, 1, 2)
         self.mode_hint = QLabel()
         self.mode_hint.setAlignment(Qt.AlignCenter)
         rec.addWidget(self.mode_hint, 3, 0, 1, 4)
@@ -1137,17 +1168,19 @@ class MainWindow(QMainWindow):
 
         # Group: Bookmarks
         self.g_bm = QWidget()
+        self.g_bm.setObjectName("listPage")
         self.navigation.addTab(self.g_bm, "Bookmarks")
         bm = QVBoxLayout(self.g_bm)
-        bm.setContentsMargins(5, 5, 5, 5)
+        bm.setContentsMargins(10, 12, 10, 10)
+        bm.setSpacing(8)
         self.list_bookmarks = QListWidget()
-        self.list_bookmarks.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Ignored)
+        self.list_bookmarks.setUniformItemSizes(True)
         bmhl = QHBoxLayout()
         self.btn_add_bm = QPushButton("Add")
         self.btn_go_bm  = QPushButton("Go to")
         self.btn_del_bm = QPushButton("Delete")
         bmhl.addWidget(self.btn_add_bm); bmhl.addWidget(self.btn_go_bm); bmhl.addWidget(self.btn_del_bm)
-        bm.addWidget(self.list_bookmarks); bm.addLayout(bmhl)
+        bm.addWidget(self.list_bookmarks, 1); bm.addLayout(bmhl)
 
         # Group: Data
         self.g_data = QGroupBox("Label file"); r.addWidget(self.g_data)
@@ -1166,7 +1199,9 @@ class MainWindow(QMainWindow):
         self.btn_preview = QPushButton("Preview")
         dl.addWidget(self.btn_import); dl.addWidget(self.btn_preview); dl.addWidget(self.btn_export)
 
-        sidebar.setMinimumWidth(max(355, right.minimumSizeHint().width() + sidebar.verticalScrollBar().sizeHint().width()))
+        r.addStretch()
+        sidebar.setMinimumWidth(max(355, self.inspector.minimumSizeHint().width() + 20
+                                    + self.recording_tab.verticalScrollBar().sizeHint().width()))
         self.panes.setSizes([800, 394])
         self._build_player(self.video_panes)
         self.video_panes.setStretchFactor(0, 1)
@@ -1192,6 +1227,7 @@ class MainWindow(QMainWindow):
         self.record_start_position = None
         self.record_total_ms = 0
         self.record_limit_end_position = None
+        self._recording_selection = False
         self._record_arming_pending = False
         self._overwrite_edit = None
         self._overwrite_next = None
@@ -1223,6 +1259,9 @@ class MainWindow(QMainWindow):
 
         # Connect
         self.btn_open_folder.clicked.connect(self.open_folder_dialog)
+        self.video_search.textChanged.connect(self._filter_videos)
+        self.video_search.returnPressed.connect(self.btn_load_video.click)
+        self.list_videos.currentRowChanged.connect(lambda row: self.btn_load_video.setEnabled(row >= 0))
         self.btn_load_video.clicked.connect(self.load_selected_video)
         self.list_videos.itemDoubleClicked.connect(self.load_selected_video)
         self.btn_play.clicked.connect(self.toggle_play_pause)
@@ -1237,6 +1276,7 @@ class MainWindow(QMainWindow):
         self.spin_limit_sec.valueChanged.connect(self._limit_changed)
         self.btn_add_bm.clicked.connect(self.add_bookmark)
         self.btn_go_bm.clicked.connect(self.jump_to_bookmark)
+        self.list_bookmarks.itemDoubleClicked.connect(self.jump_to_bookmark)
         self.btn_del_bm.clicked.connect(self.delete_bookmark)
         self.btn_import.clicked.connect(self.import_labels)
         self.btn_export.clicked.connect(self.export_labels)
@@ -1333,7 +1373,7 @@ class MainWindow(QMainWindow):
         self.slider = Timeline()
         self.slider.rangeRequested.connect(self._range_menu)
         self.slider.setToolTip("Wheel to zoom  |  Shift + wheel to pan  |  Right-drag to edit a range\n"
-                               "Right-click to edit the selection, a labeled block or one frame.\n"
+                               "Right-click a selection to start recording or edit labels.\n"
                                "Shift + drag to select  |  Alt + wheel to scroll extra tracks")
         self._timeline_tip = self.slider.toolTip()
         self.btn_tracks.toggled.connect(self.slider.show_tracks)
@@ -1381,7 +1421,7 @@ class MainWindow(QMainWindow):
             return
         compact = self.height() < 890
         inset = 6 if compact else 12
-        self.inspector.layout().setContentsMargins(12, inset, 12, inset)
+        self.inspector.layout().setContentsMargins(0, inset, 0, 0)
         self.inspector.layout().setSpacing(4 if compact else 8)
         self.g_rec.layout().setVerticalSpacing(1 if compact else 6)
         for group in (self.g_beh, self.g_rec, self.g_data):
@@ -1421,7 +1461,7 @@ class MainWindow(QMainWindow):
             self.range_text.setText(f"{times[0]}  -  {times[1]}    ({times[2]})")
             self.range_text.setToolTip(f"CSV frames {start:,} to {end:,} inclusive  /  {end-start+1:,} frames")
         else:
-            self.range_text.setText("Right-drag to edit a range")
+            self.range_text.setText("Right-drag to record or edit a range")
             self.range_text.setToolTip("Or use Set In and Set Out at the current frame.")
 
     def _mark_bound(self, first):
@@ -1478,7 +1518,7 @@ class MainWindow(QMainWindow):
             return
         self._stop_arrow()
         start, self._range_stop = self.slider.selection
-        if self._in_interval():
+        if self._in_interval() or self._recording_selection:
             if start > self._clamp_record_frame(start) or self._range_stop < self.record_start_position:
                 self._range_stop = None
                 return
@@ -1498,7 +1538,7 @@ class MainWindow(QMainWindow):
 
     def apply_no_focus(self):
         for w in self.findChildren(QWidget):
-            if w in (self.edit_behaviors, self.spin_limit, self.spin_limit.lineEdit(),
+            if w in (self.video_search, self.edit_behaviors, self.spin_limit, self.spin_limit.lineEdit(),
                      self.spin_limit_sec, self.spin_limit_sec.lineEdit()):
                 w.setFocusPolicy(Qt.ClickFocus)
             else:
@@ -1594,8 +1634,12 @@ class MainWindow(QMainWindow):
         self.live_mode.setEnabled(enabled)
         self.interval_mode.setEnabled(enabled)
 
-    def _can_start_recording(self):
+    def _can_start_recording(self, selection=None):
         # A pending seek can resolve to a different frame if decoding fails.
+        if selection is not None:
+            return (self.video_loaded and self.video_thread is not None and not self.recording
+                    and not self.is_playing and self._pending_seek is None and not self.slider.isSliderDown()
+                    and 0 <= selection[0] <= selection[1] < self.total_frames)
         return (not self.is_playing and self._limit_seconds() > 0 and
                 ((self.record_mode.currentIndex() == 0 and not self.interval_mode.isChecked()) or
                  (self._pending_seek is None and not self.slider.isSliderDown())))
@@ -1607,7 +1651,7 @@ class MainWindow(QMainWindow):
         self.record_mode.setToolTip(
             "Add keeps existing labels. Overwrite replaces assigned labels only inside a released interval."
             if interval else "Add keeps existing labels. Overwrite replaces assigned labels on played frames.")
-        valid_limit = self._limit_seconds() > 0
+        valid_limit = self._recording_selection or self._limit_seconds() > 0
         self.check_record.setEnabled(self.recording or self._can_start_recording())
         if not valid_limit:
             hint = "Set a recording limit of at least 1 second"
@@ -1672,9 +1716,12 @@ class MainWindow(QMainWindow):
         ready = self.video_loaded and bool(self.behaviors)
         paused = not self.is_playing
         self._update_mode_hint()
-        self._set_group_enabled(self.g_file, not self.recording)
+        if self.recording:
+            self.navigation.setCurrentWidget(self.recording_tab)
+        for page in (self.g_file, self.g_bm):
+            self.navigation.setTabEnabled(self.navigation.indexOf(page), not self.recording)
         self._set_group_enabled(self.g_beh, self.video_loaded and not self.recording)
-        self._set_group_enabled(self.g_bm, self.video_loaded and not self.recording)
+        self.g_bm.setEnabled(self.video_loaded and not self.recording)
         if ready and not self.recording:
             self._set_group_enabled(self.g_data, True)
         else:
@@ -1687,6 +1734,8 @@ class MainWindow(QMainWindow):
         self.record_mode.setEnabled(paused and not self.recording)
         self.spin_limit.setEnabled(paused and not self.recording)
         self.spin_limit_sec.setEnabled(paused and not self.recording)
+        self.limit_controls.setVisible(not self._recording_selection)
+        self.selection_limit.setVisible(self._recording_selection)
         self.check_erase.setEnabled(paused and self.record_mode.currentIndex() == 0
                                     and not any(sl['pressed'] for sl in self.slots))
         self._update_erase_buttons()
@@ -1736,6 +1785,11 @@ class MainWindow(QMainWindow):
         frames = f"F{start:,} - F{end:,}" if start != end else f"F{start:,}"
         menu.addAction(f"{scope}    {frames}    ({stop-start:,})").setEnabled(False)
         menu.addSeparator()
+        if self.slider.selection and not self.recording:
+            record = menu.addAction(symbol("record", "#dd304a"), "Start recording")
+            record.setEnabled(self._can_start_recording((start, end)))
+            record.triggered.connect(lambda: self.start_recording((start, end)))
+            menu.addSeparator()
         counts = [flags.count(1, start, stop) for flags in self.frame_flags]
 
         def add_action(parent, i, value, prefix=""):
@@ -2129,7 +2183,14 @@ class MainWindow(QMainWindow):
         files = [f for f in os.listdir(folder)
                  if os.path.isfile(os.path.join(folder, f)) and f.lower().split('.')[-1] in ('mp4','avi','mov','mkv','wmv')]
         files.sort()
-        self.list_videos.clear(); self.list_videos.addItems(files)
+        self.navigation.setCurrentWidget(self.g_file)
+        with QSignalBlocker(self.video_search):
+            self.video_search.clear()
+        self.list_videos.clear()
+        self.list_videos.addItems(files)
+        for row, filename in enumerate(files):
+            self.list_videos.item(row).setToolTip(filename)
+        self.video_count.setText("1 file" if len(files) == 1 else f"{len(files):,} files")
         self.video_folder = folder
         if files:
             self.list_videos.setCurrentRow(files.index(selected) if selected in files else 0)
@@ -2137,11 +2198,28 @@ class MainWindow(QMainWindow):
             self.empty_title.setText("Select a video to begin" if files else "No videos in this folder")
             self.empty_open.setText("Open another folder")
 
+    def _filter_videos(self, text):
+        query = text.strip().casefold()
+        videos = self.list_videos
+        total = videos.count()
+        first, matches = -1, 0
+        for row in range(total):
+            item = videos.item(row)
+            visible = query in item.text().casefold()
+            item.setHidden(not visible)
+            if visible:
+                matches += 1
+                if first < 0:
+                    first = row
+        if not videos.currentItem() or videos.currentItem().isHidden():
+            videos.setCurrentRow(first)
+        self.video_count.setText(f"{matches:,} / {total:,}" if query else
+                                 ("1 file" if total == 1 else f"{total:,} files"))
+
     def load_selected_video(self):
-        if not self._guard_unsaved("load a new video"):
-            return
         item = self.list_videos.currentItem()
-        if not item: return
+        if not item or item.isHidden() or not self._guard_unsaved("load a new video"):
+            return
         path = os.path.join(self.video_folder, item.text())
         try:
             info = video_info(path)
@@ -2209,6 +2287,8 @@ class MainWindow(QMainWindow):
         self._rebuild_key_index()
         self._position_overlays()
         self._request_seek(resume_at or 0)
+        self.navigation.setCurrentWidget(self.recording_tab)
+        self.recording_tab.verticalScrollBar().setValue(0)
         self.apply_no_focus()
         self._set_csv_source()
         self.update_ui_state()
@@ -2234,7 +2314,7 @@ class MainWindow(QMainWindow):
 
     def _request_seek(self, position):
         position = max(0, min(int(position), self.total_frames - 1))
-        if self._in_interval():
+        if self._in_interval() or self._recording_selection:
             position = self._clamp_record_frame(position)
         elif self.recording and self.record_mode.currentIndex() == 0 and self.record_start_position is not None:
             self._record_arming_pending = position < self.record_start_position
@@ -2316,9 +2396,11 @@ class MainWindow(QMainWindow):
             return
         self._pending_seek = None
         self.slider.unsetCursor()
-        if image.isNull():
+        if image.isNull() or (self._recording_selection and position != self._clamp_record_frame(position)):
             self._stop_arrow()
             self._pause_playback()
+            if self._recording_selection:
+                self.check_record.setChecked(False)
             self.update_ui_state()
             self.statusBar().showMessage("Could not read the requested video position.", 3000)
             return
@@ -2387,8 +2469,11 @@ class MainWindow(QMainWindow):
         stop = start + max(1, round(self._limit_seconds()*self.fps))
         return stop, min(self.total_frames, stop)
 
-    def _show_record_range(self, start):
-        stop, end = self._record_range(start)
+    def _show_record_range(self, start, stop=None):
+        if stop is None:
+            stop, end = self._record_range(start)
+        else:
+            end = stop
         self.slider.set_record_span(start, stop)
         first, last = (self._fmt_ms(self._frame_ms(n), True) for n in (start, end))
         warning = stop > self.total_frames
@@ -2546,8 +2631,8 @@ class MainWindow(QMainWindow):
             return False
         return True
 
-    def start_recording(self):
-        if not self._can_start_recording():
+    def start_recording(self, selection=None):
+        if not self._can_start_recording(selection):
             return False
         if not self.behaviors:
             QMessageBox.warning(self, "No Behaviors", "Define behaviors first.")
@@ -2556,9 +2641,13 @@ class MainWindow(QMainWindow):
             return False
         self.update_ui_state()
 
-        if self.record_mode.currentIndex() == 1:
+        if selection is not None:
+            start, last_frame = selection
+            stop = last_frame + 1
+        else:
             start = self._current_position
             _, stop = self._record_range(start)
+        if self.record_mode.currentIndex() == 1:
             labeled = [sl['behavior'] for sl in self.slots if sl['behavior'] is not None
                        and self.frame_flags[sl['behavior']].count(1, start, stop)]
             if labeled:
@@ -2595,11 +2684,25 @@ class MainWindow(QMainWindow):
 
         # mark state
         self.recording = True
+        self._recording_selection = selection is not None
         self.record_start_position = None
         self.record_limit_end_position = None
-        self._record_arming_pending = True
+        self._record_arming_pending = not self._recording_selection
 
-        if self._pending_seek is None:
+        if self._recording_selection:
+            # Freeze the inclusive selection for this session. Keep the user's
+            # minute/second limit untouched, even for a single-frame selection.
+            with QSignalBlocker(self.check_record):
+                self.check_record.setChecked(True)
+            self.record_start_position = start
+            self.record_limit_end_position = self._show_record_range(start, stop)
+            self.selection_limit.setText(f"F{start:,} – F{stop-1:,}")
+            self.selection_limit.setToolTip(f"Selected range  |  {stop-start:,} frames")
+            if self._current_position != start:
+                self._request_seek(start)
+            self.statusBar().showMessage("Recording selection. Press Space to play.", 5000)
+            self.setFocus()
+        elif self._pending_seek is None:
             self._arm_recording()
             self._set_total_label_text(0)
         else:
@@ -2790,6 +2893,7 @@ class MainWindow(QMainWindow):
             self._update_recording_timers()
 
         self.recording = False
+        self._recording_selection = False
         self.slider.set_pending_intervals({})
         self.slider.set_record_span()
         self.slider.setToolTip(self._timeline_tip)
@@ -2845,7 +2949,7 @@ class MainWindow(QMainWindow):
         meta = QWidget(dlg)
         meta.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
         meta_v = QVBoxLayout(meta); meta_v.setContentsMargins(0,0,0,0)
-        video_name = self.list_videos.currentItem().text() if self.list_videos.currentItem() else "N/A"
+        video_name = self.current_video_path or "N/A"
         hdr = QLabel(f"<b>Video:</b> {video_name} &nbsp;&nbsp; "
                      f"<b>Frames:</b> {self.total_frames} &nbsp;&nbsp; "
                      f"<b>FPS:</b> {self.fps:.2f}")

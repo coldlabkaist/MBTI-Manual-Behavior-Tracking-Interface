@@ -851,6 +851,139 @@ class LabelTests(unittest.TestCase):
         QTest.keyClick(w, m.Qt.Key_Y, m.Qt.ControlModifier)
         self.assertEqual([sum(c) for c in w.frame_flags], [5, 5])
 
+    def selection_record_action(self):
+        menu = self.w._make_range_menu(0, -1)
+        self.addCleanup(menu.deleteLater)
+        return next((a for a in menu.actions() if a.text() == "Start recording"), None)
+
+    def test_live_selection_exact_frames_and_normal_limit_after_stop(self):
+        w = self.w
+        w.slider.configure(w.total_frames, w.fps)
+        w._refresh_slots()
+        w.spin_limit.setValue(0)
+        w.spin_limit_sec.setValue(1)
+        self.assertIsNone(self.selection_record_action())
+        w.slider.set_selection((45, 95))
+        self.show(45, seek=True)
+        self.selection_record_action().trigger()
+        self.assertTrue(w.recording and w.check_record.isChecked())
+        self.assertFalse(w.is_playing)
+        self.assertIsNone(self.selection_record_action())
+        self.assertEqual(w.slider.record_span, (45, 96))
+        self.assertTrue(w.limit_controls.isHidden())
+        self.key(True)
+        w.btn_play.click()
+        self.show(95)
+        self.key(False)
+        self.assertFalse(w.recording or w.is_playing or w.check_record.isChecked())
+        self.assertEqual(w.slider._intervals(0), [(45, 95)])
+        self.assertEqual(w.slot_ui[0]["title"].text(), "00:01.700")
+        self.assertEqual(w.slider.selection, (45, 95))
+        self.assertFalse(w.limit_controls.isHidden())
+        self.assertEqual(w._limit_seconds(), 1)
+        w.check_record.click()
+        self.assertEqual(w.slider.record_span, (95, 125))
+        self.export()
+
+    def test_selection_overwrite_confirm_cancel_and_partial_playback(self):
+        w = self.w
+        w.slider.configure(w.total_frames, w.fps)
+        w._refresh_slots()
+        w.slider.set_selection((45, 95))
+        w.frame_flags[0][:120] = bytes([1])*120
+        w.record_mode.setCurrentIndex(1)
+        prompts = []
+        def respond(box):
+            prompts.append(box.informativeText())
+            choice = "Cancel" if len(prompts) == 1 else "Start recording"
+            next(b for b in box.buttons() if b.text() == choice).click()
+        with patch.object(m.QMessageBox, "exec_", respond):
+            self.selection_record_action().trigger()
+            self.assertFalse(w.recording or w.check_record.isChecked())
+            self.assertIsNone(w._pending_seek)
+            self.assertIsNone(w.slider.record_span)
+            self.assertIn("45 - 95 inclusive", prompts[0])
+            self.selection_record_action().trigger()
+        self.assertEqual(w._pending_seek[2], 45)
+        w._pending_seek = None
+        self.show(45, seek=True)
+        self.assertEqual(sum(w.frame_flags[0]), 120)
+        w.btn_play.click()
+        self.show(60)
+        w.check_record.click()
+        self.assertEqual(w.slider._intervals(0), [(0, 44), (61, 119)])
+        w.btn_undo.click()
+        self.assertEqual(sum(w.frame_flags[0]), 120)
+
+    def test_selection_one_frame_zero_limit_and_seek_clamping(self):
+        w = self.w
+        w.slider.configure(w.total_frames, w.fps)
+        w._refresh_slots()
+        w.spin_limit.setValue(0)
+        w.spin_limit_sec.setValue(0)
+        w.slider.set_selection((3599, 3599))
+        self.show(3599, seek=True)
+        self.selection_record_action().trigger()
+        self.assertTrue(w.recording)
+        self.assertEqual(w.slider.record_span, (3599, 3600))
+        self.assertNotIn("exceeds", w.slider.toolTip())
+        self.key(True)
+        self.key(False)
+        self.assertEqual(w.slider._intervals(0), [(3599, 3599)])
+        w.check_record.click()
+        self.assertFalse(w.check_record.isEnabled())
+        w.slider.set_selection((45, 95))
+        self.selection_record_action().trigger()
+        w.slider.set_selection(None)
+        for target, expected in ((200, 95), (0, 45)):
+            w.on_slider_value_changed(target)
+            self.assertEqual(w._pending_seek[2], expected)
+            w._pending_seek = None
+            self.show(expected, seek=True)
+            self.assertEqual(w.slider.record_span, (45, 96))
+        w.check_record.click()
+
+    def test_interval_selection_with_real_seek_and_csv(self):
+        import numpy as np
+        video = self.path.parent / "selection.avi"
+        writer = m.cv2.VideoWriter(str(video), m.cv2.VideoWriter_fourcc(*"MJPG"), 30, (32, 32))
+        self.assertTrue(writer.isOpened())
+        for n in range(120):
+            writer.write(np.full((32, 32, 3), n, dtype=np.uint8))
+        writer.release()
+        w = self.w
+        w._open_video(str(video), m.video_info(str(video)))
+        def wait_until(test):
+            for _ in range(300):
+                if test():
+                    return
+                QTest.qWait(10)
+            self.fail("Timed out waiting for selected video range")
+        try:
+            wait_until(lambda: w._pending_seek is None)
+            w._set_behaviors(["A", "B"])
+            w.interval_mode.click()
+            w.slider.set_selection((45, 95))
+            self.selection_record_action().trigger()
+            wait_until(lambda: w._pending_seek is None)
+            self.assertEqual(w._current_position, 45)
+            QTest.keyClick(w, m.Qt.Key_Left)
+            self.assertIsNone(w._pending_seek)
+            QTest.keyPress(w, m.Qt.Key_1)
+            w.spin_speed.setValue(3)
+            w.btn_play.click()
+            wait_until(lambda: not w.is_playing)
+            self.assertEqual(w._current_position, 95)
+            self.assertTrue(w.recording and w.check_record.isChecked())
+            QTest.keyClick(w, m.Qt.Key_Right)
+            self.assertIsNone(w._pending_seek)
+            QTest.keyRelease(w, m.Qt.Key_1)
+            self.assertEqual(w.slider._intervals(0), [(45, 95)])
+            self.export()
+        finally:
+            w.video_thread.stop()
+            w.video_thread.wait()
+
     def test_hold_group_and_undo_limit(self):
         w = self.w
         w.frame_flags[0][14] = 1
@@ -1104,6 +1237,88 @@ class LabelTests(unittest.TestCase):
         self.assertEqual(w.slider._row(w.slider.TRACK_TOP+9*w.slider.ROW_HEIGHT+3), 9)
         w.hide()
 
+    def test_sidebar_tabs_filter_long_list_and_preserve_selection(self):
+        w = self.w
+        folder = self.path.parent
+        for i in range(120):
+            (folder / f"session_{i:03d}.mp4").touch()
+        (folder / "notes.txt").touch()
+        w.resize(1200, 800)
+        w.show()
+        w._show_folder(str(folder))
+        self.app.processEvents()
+        tabs = w.navigation
+        self.assertEqual([tabs.tabText(i) for i in range(tabs.count())],
+                         ["Video files", "Behavior recording", "Bookmarks"])
+        self.assertIs(tabs.currentWidget(), w.g_file)
+        self.assertFalse(w.g_rec.isVisible())
+        self.assertGreater(w.list_videos.height(), 0.7 * tabs.height())
+        self.assertEqual(w.list_videos.count(), 120)
+        self.assertGreater(w.list_videos.verticalScrollBar().maximum(), 0)
+        w.video_search.setText("SESSION_11")
+        self.assertEqual(w.video_count.text(), "10 / 120")
+        self.assertEqual(w.list_videos.currentRow(), 110)
+        w.list_videos.setCurrentRow(117)
+        tabs.setCurrentWidget(w.recording_tab)
+        self.assertTrue(w.g_beh.isVisible() and w.g_rec.isVisible() and w.g_data.isVisible())
+        self.assertFalse(w.list_videos.isVisible())
+        w.add_bookmark()
+        tabs.setCurrentWidget(w.g_bm)
+        self.app.processEvents()
+        self.assertGreater(w.list_bookmarks.height(), 0.7 * tabs.height())
+        self.assertEqual(w.list_bookmarks.count(), 1)
+        tabs.setCurrentWidget(w.g_file)
+        self.assertEqual(w.list_videos.currentRow(), 117)
+        self.assertEqual(w.video_search.text(), "SESSION_11")
+        w.video_search.setText("no such video")
+        self.assertFalse(w.btn_load_video.isEnabled())
+        self.assertIsNone(w.list_videos.currentItem())
+        w.video_search.clear()
+        self.assertTrue(w.btn_load_video.isEnabled())
+        self.assertEqual(w.video_count.text(), "120 files")
+        w.hide()
+
+    def test_search_enter_loads_video_and_opens_recording_tab(self):
+        import numpy as np
+        folder = self.path.parent
+        video = folder / "session_12.avi"
+        writer = m.cv2.VideoWriter(str(video), m.cv2.VideoWriter_fourcc(*"MJPG"), 30, (32, 32))
+        self.assertTrue(writer.isOpened())
+        for i in range(15):
+            writer.write(np.full((32, 32, 3), i, dtype=np.uint8))
+        writer.release()
+        (folder / "session_01.mp4").touch()
+        w = m.MainWindow()
+        self.addCleanup(w.deleteLater)
+        w.show()
+        try:
+            w._show_folder(str(folder))
+            w.video_search.setFocus()
+            QTest.keyClicks(w.video_search, "12")
+            QTest.keyClick(w.video_search, m.Qt.Key_Return)
+            self.assertEqual(w.current_video_path, video.name)
+            self.assertIs(w.navigation.currentWidget(), w.recording_tab)
+            for _ in range(200):
+                if w._pending_seek is None:
+                    break
+                QTest.qWait(10)
+            self.assertIsNone(w._pending_seek)
+            w._set_behaviors(["A", "B"])
+            w.navigation.setCurrentWidget(w.g_bm)
+            w.slider.set_selection((2, 8))
+            w.start_recording(w.slider.selection)
+            self.assertIs(w.navigation.currentWidget(), w.recording_tab)
+            self.assertTrue(w.check_record.isVisible())
+            w.check_record.click()
+            w.navigation.setCurrentWidget(w.g_file)
+            self.assertEqual(w.video_search.text(), "12")
+            self.assertEqual(w.list_videos.currentItem().text(), video.name)
+        finally:
+            if w.video_thread:
+                w.video_thread.stop()
+                w.video_thread.wait()
+            w.hide()
+
     def test_resume_saved_work_or_start_blank(self):
         import numpy as np
         folder = self.path.parent
@@ -1138,6 +1353,7 @@ class LabelTests(unittest.TestCase):
         self.addCleanup(restored.deleteLater)
         try:
             self.assertTrue(restored.restore_last_session())
+            self.assertIs(restored.navigation.currentWidget(), restored.recording_tab)
             for _ in range(300):
                 if restored._pending_seek is None:
                     break
